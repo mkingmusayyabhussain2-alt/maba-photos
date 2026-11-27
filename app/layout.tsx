@@ -15,7 +15,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "MABA Photos — Every Kind of Picture, Free Download",
   description:
-    "Search and download every kind of picture — Nature, Cars, Animals, Bikes, Food, City and much more. Free photos from Openverse, Pexels and Pixabay, completely free.",
+    "Search and download every kind of picture — Nature, Cars, Animals, Bikes, Food, City and much more. Free-license photos from public libraries, completely free.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
