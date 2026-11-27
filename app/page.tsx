@@ -66,6 +66,13 @@ interface ProfileData {
 
 const PROFILE_KEY = "maba-photos-profile";
 const UPLOADS_KEY = "maba-photos-uploads";
+const FAVORITES_KEY = "maba-photos-favorites";
+
+/** A saved favorite: API photos store a snapshot; uploads store only the id
+    (the image itself already lives in the uploads list). */
+type FavoriteEntry =
+  | { id: string; kind: "api"; photo: Photo }
+  | { id: string; kind: "upload" };
 
 function isUploaded(p: Photo | UploadedPhoto): p is UploadedPhoto {
   return (p as UploadedPhoto).createdAt !== undefined;
@@ -116,9 +123,11 @@ export default function Home() {
   const [searched, setSearched] = useState(false);
   const [selected, setSelected] = useState<Photo | UploadedPhoto | null>(null);
 
-  // Local profile + uploads (this device only, localStorage).
+  // Local profile + uploads + favorites (this device only, localStorage).
   const [profile, setProfile] = useState<ProfileData | null>(null);
   const [uploads, setUploads] = useState<UploadedPhoto[]>([]);
+  const [favorites, setFavorites] = useState<FavoriteEntry[]>([]);
+  const [shareNote, setShareNote] = useState("");
   const [profileOpen, setProfileOpen] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
   const [draftName, setDraftName] = useState("");
@@ -138,6 +147,12 @@ export default function Home() {
     try {
       const u = localStorage.getItem(UPLOADS_KEY);
       if (u) setUploads(JSON.parse(u) as UploadedPhoto[]);
+    } catch {
+      // Corrupt storage — start fresh.
+    }
+    try {
+      const f = localStorage.getItem(FAVORITES_KEY);
+      if (f) setFavorites(JSON.parse(f) as FavoriteEntry[]);
     } catch {
       // Corrupt storage — start fresh.
     }
@@ -184,9 +199,10 @@ export default function Home() {
     [runSearch],
   );
 
-  // On first load, pick a random category and a random page (1-5),
-  // so every refresh shows different photos. No fake photos — live search.
-  useEffect(() => {
+  // Shuffle — pick a random category and a random page (1-5) and load it.
+  // Used on first load (so every refresh shows different photos) and by the
+  // Shuffle button in the bottom bar. No fake photos — live search.
+  const shuffle = useCallback(() => {
     const category = CATEGORIES[Math.floor(Math.random() * CATEGORIES.length)];
     const randomPage = 1 + Math.floor(Math.random() * 5);
     setInput(category);
@@ -194,6 +210,10 @@ export default function Home() {
     setPage(randomPage);
     setSearched(true);
     void runSearch(category, randomPage, false);
+  }, [runSearch]);
+
+  useEffect(() => {
+    shuffle();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -289,56 +309,73 @@ export default function Home() {
     } catch {
       // Ignore.
     }
+    const favs = favorites.filter((f) => f.id !== id);
+    setFavorites(favs);
+    try {
+      localStorage.setItem(FAVORITES_KEY, JSON.stringify(favs));
+    } catch {
+      // Ignore.
+    }
     if (selected && isUploaded(selected) && selected.id === id) setSelected(null);
   };
+
+  // Favorites — saved on this device only (localStorage).
+  const isFavorite = (id: string) => favorites.some((f) => f.id === id);
+
+  const toggleFavorite = (item: Photo | UploadedPhoto) => {
+    const next = isFavorite(item.id)
+      ? favorites.filter((f) => f.id !== item.id)
+      : [
+          ...favorites,
+          isUploaded(item)
+            ? { id: item.id, kind: "upload" as const }
+            : { id: item.id, kind: "api" as const, photo: item },
+        ];
+    setFavorites(next);
+    try {
+      localStorage.setItem(FAVORITES_KEY, JSON.stringify(next));
+    } catch {
+      // Storage full — the favorite still shows for this session.
+    }
+  };
+
+  /** Resolve a favorite entry back to a photo (uploads are looked up live). */
+  const resolveFavorite = (entry: FavoriteEntry): Photo | UploadedPhoto | null => {
+    if (entry.kind === "api") return entry.photo;
+    return uploads.find((u) => u.id === entry.id) ?? null;
+  };
+
+  // Share — Web Share API first, clipboard link as the fallback.
+  const sharePhoto = async () => {
+    if (!selected) return;
+    const url = isUploaded(selected) ? window.location.href : selected.pageUrl;
+    const text = `${selected.title} — MABA Photos`;
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: "MABA Photos", text, url });
+        return;
+      } catch (e) {
+        // The user cancelled the share sheet — do nothing.
+        if ((e as Error)?.name === "AbortError") return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      setShareNote("Link copied");
+    } catch {
+      setShareNote("Could not copy the link");
+    }
+    window.setTimeout(() => setShareNote(""), 2500);
+  };
+
+  // Clear the share feedback whenever a different photo is opened.
+  useEffect(() => {
+    setShareNote("");
+  }, [selected]);
 
   return (
     <div className="flex flex-col flex-1">
       <main className="mx-auto w-full max-w-6xl px-4 pb-32 flex-1">
-        {/* Search */}
-        <form
-          className="mt-8 flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            search(input);
-          }}
-        >
-          <input
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="What are you looking for? e.g. car, cat, mountains..."
-            className="flex-1 min-w-0 rounded-full border border-line bg-panel px-5 py-3.5 text-base text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-accent"
-            aria-label="Photo search"
-          />
-          <button
-            type="submit"
-            className="shrink-0 rounded-full bg-accent px-6 py-3.5 text-base font-bold text-white hover:brightness-110 active:scale-95 transition"
-          >
-            Search
-          </button>
-        </form>
-
-        {/* Categories */}
-        <div className="mt-4 flex flex-wrap gap-2">
-          {CATEGORIES.map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => {
-                setInput(c);
-                search(c);
-              }}
-              className={`rounded-full border px-4 py-1.5 text-sm transition active:scale-95 ${
-                activeQuery.toLowerCase() === c.toLowerCase()
-                  ? "border-accent bg-accent text-white font-bold"
-                  : "border-line bg-panel text-zinc-300 hover:border-accent hover:text-white"
-              }`}
-            >
-              {c}
-            </button>
-          ))}
-        </div>
-
         {/* Loading — tall masonry skeletons */}
         {loading && (
           <div className="mt-8 columns-2 sm:columns-3 lg:columns-4 gap-4">
@@ -455,8 +492,8 @@ export default function Home() {
           <h2 className="text-lg font-bold">How does it work?</h2>
           <ol className="mt-3 space-y-2 text-sm text-zinc-300 list-decimal list-inside">
             <li>
-              <b className="text-white">Search</b> — type the photo you want, or pick a
-              category above.
+              <b className="text-white">Search</b> — type the photo you want in the
+              search bar at the bottom.
             </li>
             <li>
               <b className="text-white">Pick a photo</b> — click a photo to see a large
@@ -466,6 +503,10 @@ export default function Home() {
               <b className="text-white">Download in 4K</b> — press the big red Download 4K
               button and the photo saves in the highest quality available, straight to
               your phone or computer.
+            </li>
+            <li>
+              <b className="text-white">Save favorites</b> — tap the heart on any photo
+              to keep it in your profile, and tap Shuffle for a fresh surprise.
             </li>
           </ol>
           <p className="mt-4 text-xs text-zinc-500 leading-relaxed">
@@ -503,15 +544,43 @@ export default function Home() {
             />
             <button
               type="submit"
-              className="shrink-0 rounded-full bg-accent px-6 py-3.5 text-base font-bold text-white hover:brightness-110 active:scale-95 transition"
+              className="shrink-0 rounded-full bg-accent px-4 sm:px-6 py-3.5 text-base font-bold text-white hover:brightness-110 active:scale-95 transition"
             >
               Search
             </button>
           </form>
           <button
             type="button"
+            onClick={() => {
+              shuffle();
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+            aria-label="Shuffle — load random photos"
+            title="Shuffle"
+            className="flex shrink-0 items-center justify-center rounded-full border border-line bg-panel px-3 py-3.5 text-zinc-100 hover:border-accent transition active:scale-95"
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M16 3h5v5" />
+              <path d="M4 20 21 3" />
+              <path d="M21 16v5h-5" />
+              <path d="m15 15 6 6" />
+              <path d="M4 4l5 5" />
+            </svg>
+          </button>
+          <button
+            type="button"
             onClick={openProfile}
-            className="flex shrink-0 items-center gap-2 rounded-full border border-line bg-panel px-4 py-3 text-sm font-bold text-zinc-100 hover:border-accent transition active:scale-95"
+            className="relative flex shrink-0 items-center gap-2 rounded-full border border-line bg-panel px-3 sm:px-4 py-3 text-sm font-bold text-zinc-100 hover:border-accent transition active:scale-95"
           >
             {profile?.photo ? (
               <img
@@ -521,6 +590,11 @@ export default function Home() {
               />
             ) : null}
             Profile
+            {favorites.length > 0 && (
+              <span className="absolute -top-1.5 -right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-accent px-1 text-[11px] font-bold text-white">
+                {favorites.length > 99 ? "99+" : favorites.length}
+              </span>
+            )}
           </button>
         </div>
       </div>
@@ -744,6 +818,52 @@ export default function Home() {
                   </div>
                 )}
               </div>
+
+              {/* My Favorites — saved on this device only */}
+              <div className="mt-6 border-t border-line pt-5">
+                <h4 className="font-bold">My Favorites</h4>
+                <p className="mt-1 text-xs text-zinc-500">
+                  Photos you saved with the heart — kept on this device only.
+                </p>
+                {favorites.length === 0 ? (
+                  <p className="mt-3 text-sm text-zinc-500">
+                    No favorites yet — tap the heart on any photo to save it here.
+                  </p>
+                ) : (
+                  <div className="mt-3 grid grid-cols-3 gap-2">
+                    {favorites.map((entry) => {
+                      const fav = resolveFavorite(entry);
+                      if (!fav) return null;
+                      return (
+                        <div key={entry.id} className="relative">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelected(fav);
+                              setProfileOpen(false);
+                            }}
+                            className="block aspect-[3/4] w-full overflow-hidden rounded-xl border border-line hover:border-accent transition"
+                          >
+                            <img
+                              src={isUploaded(fav) ? fav.url : fav.thumbUrl}
+                              alt={fav.title}
+                              className="h-full w-full object-cover"
+                            />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${fav.title} from favorites`}
+                            onClick={() => toggleFavorite(fav)}
+                            className="absolute top-1 right-1 rounded-full bg-black/70 px-2 py-0.5 text-xs font-bold text-white hover:bg-accent"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -833,6 +953,32 @@ export default function Home() {
                   </a>
                 )}
               </div>
+              <div className="mt-2 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => toggleFavorite(selected)}
+                  aria-pressed={isFavorite(selected.id)}
+                  className={`flex-1 rounded-full border px-6 py-3 font-bold transition active:scale-95 ${
+                    isFavorite(selected.id)
+                      ? "border-accent bg-accent text-white"
+                      : "border-line text-zinc-200 hover:border-accent"
+                  }`}
+                >
+                  {isFavorite(selected.id) ? "♥ Saved" : "♡ Save to Favorites"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void sharePhoto()}
+                  className="flex-1 rounded-full border border-line px-6 py-3 font-bold text-zinc-200 hover:border-accent transition active:scale-95"
+                >
+                  ↗ Share
+                </button>
+              </div>
+              {shareNote ? (
+                <p className="mt-2 text-center text-xs font-bold text-accent">
+                  {shareNote}
+                </p>
+              ) : null}
               <p className="mt-3 text-[11px] text-zinc-500 text-center">
                 If the download doesn&apos;t start, open the photo with &ldquo;Open
                 original&rdquo; and save it from there.
