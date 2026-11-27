@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { PAGE_SIZE, type Photo } from "@/lib/photos";
 
 // ---------------------------------------------------------------------------
-// Upstream API shapes (sirf woh fields jo humein chahiye)
+// Upstream API shapes (only the fields we need)
 // ---------------------------------------------------------------------------
 
 interface OpenverseItem {
@@ -63,19 +63,19 @@ interface PixabayResponse {
 
 function openverseLicense(license: string | null | undefined, version: string | null | undefined): string {
   const code = (license || "CC").toUpperCase();
-  if (code === "CC0" || code === "PDM") return "Public domain — bilkul free";
-  return `${code}${version ? ` ${version}` : ""} — credit dena zaroori`;
+  if (code === "CC0" || code === "PDM") return "Public domain — completely free";
+  return `${code}${version ? ` ${version}` : ""} — credit required`;
 }
 
-/** Openverse — free, bina key ke. */
+/** Openverse — free, no key needed. */
 async function fetchOpenverse(q: string, page: number): Promise<Photo[]> {
-  // Anonymous requests ki page_size max 20 hoti hai — 21+ par API 401 deti hai.
+  // Anonymous requests cap page_size at 20 — 21+ returns 401.
   const ovPageSize = Math.min(PAGE_SIZE, 20);
   const url =
     `https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}` +
     `&page_size=${ovPageSize}&page=${page}`;
-  // Anonymous requests kabhi kabhi rate-limit (401/429) kha jati hain —
-  // 3 dafa ruk-ruk kar dobara try karo (throttle window aksar 1 minute ki hoti hai).
+  // Anonymous requests sometimes hit rate limits (401/429) —
+  // retry up to 3 times with backoff (throttle windows are often 1 minute).
   const backoffs = [1500, 4000];
   for (let attempt = 0; attempt <= backoffs.length; attempt++) {
     const res = await fetch(url, {
@@ -92,7 +92,7 @@ async function fetchOpenverse(q: string, page: number): Promise<Photo[]> {
           url: r.url as string,
           thumbUrl: r.thumbnail || (r.url as string),
           pageUrl: r.foreign_landing_url || (r.url as string),
-          title: r.title || "Bina title",
+          title: r.title || "Untitled",
           creator: r.creator || "Unknown",
           source: "Openverse" as const,
           license: openverseLicense(r.license, r.license_version),
@@ -109,7 +109,7 @@ async function fetchOpenverse(q: string, page: number): Promise<Photo[]> {
   throw new Error("Openverse unreachable");
 }
 
-/** Pexels — key chahiye (PEXELS_API_KEY). */
+/** Pexels — needs a key (PEXELS_API_KEY). */
 async function fetchPexels(q: string, page: number, key: string): Promise<Photo[]> {
   const url =
     `https://api.pexels.com/v1/search?query=${encodeURIComponent(q)}` +
@@ -131,13 +131,13 @@ async function fetchPexels(q: string, page: number, key: string): Promise<Photo[
       title: p.alt || "Pexels photo",
       creator: p.photographer || "Unknown",
       source: "Pexels" as const,
-      license: "Pexels License — free, credit zaroori nahi",
+      license: "Pexels License — free, no credit needed",
       width: p.width ?? undefined,
       height: p.height ?? undefined,
     }));
 }
 
-/** Pixabay — key chahiye (PIXABAY_API_KEY). */
+/** Pixabay — needs a key (PIXABAY_API_KEY). */
 async function fetchPixabay(q: string, page: number, key: string): Promise<Photo[]> {
   const url =
     `https://pixabay.com/api/?key=${encodeURIComponent(key)}` +
@@ -157,7 +157,7 @@ async function fetchPixabay(q: string, page: number, key: string): Promise<Photo
       title: (h.tags || "Pixabay photo").split(",").slice(0, 3).join(", "),
       creator: h.user || "Unknown",
       source: "Pixabay" as const,
-      license: "Pixabay License — free, credit zaroori nahi",
+      license: "Pixabay License — free, no credit needed",
       width: h.imageWidth ?? undefined,
       height: h.imageHeight ?? undefined,
     }));
@@ -171,11 +171,11 @@ export async function GET(req: NextRequest) {
   const q = (req.nextUrl.searchParams.get("q") || "").trim();
   const page = Math.max(1, parseInt(req.nextUrl.searchParams.get("page") || "1", 10) || 1);
   if (!q) {
-    return NextResponse.json({ error: "Search ke liye kuch likho." }, { status: 400 });
+    return NextResponse.json({ error: "Type something to search." }, { status: 400 });
   }
 
-  // Har source ki apni "full page" size hoti hai (Openverse anonymous: 20).
-  // hasMore usi hisaab se nikalta hai, taake Load More sahi waqt par dikhe.
+  // Each source has its own "full page" size (Openverse anonymous: 20).
+  // hasMore is computed from that, so Load More shows at the right time.
   const jobs: { pageSize: number; run: Promise<Photo[]> }[] = [
     { pageSize: Math.min(PAGE_SIZE, 20), run: fetchOpenverse(q, page) },
   ];
@@ -205,13 +205,13 @@ export async function GET(req: NextRequest) {
 
   if (lists.length === 0) {
     return NextResponse.json(
-      { error: "Abhi photo sources se jawab nahi mila — thodi der baad dobara try karo." },
+      { error: "Photo sources are not responding right now — try again in a bit." },
       { status: 502 },
     );
   }
 
-  // Round-robin merge taake koi ek source poora page na bhar de,
-  // aur URL ke hisaab se dedupe.
+  // Round-robin merge so no single source fills the whole page,
+  // and dedupe by URL.
   const merged: Photo[] = [];
   const seen = new Set<string>();
   let idx = 0;

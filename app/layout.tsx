@@ -13,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "MABA Photos — Har Kisam ki Pictures, Free Download",
+  title: "MABA Photos — Every Kind of Picture, Free Download",
   description:
-    "Search karo aur har kisam ki pictures download karo — Nature, Cars, Animals, Bikes, Food, City aur bohat kuch. Openverse, Pexels aur Pixabay se free photos, bilkul muft.",
+    "Search and download every kind of picture — Nature, Cars, Animals, Bikes, Food, City and much more. Free photos from Openverse, Pexels and Pixabay, completely free.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

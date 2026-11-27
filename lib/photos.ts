@@ -1,24 +1,24 @@
 // Shared photo type for MABA Photos.
-// Har photo ek hi shape mein hoti hai, chahe wo kisi bhi source se aayi ho.
+// Every photo has the same shape, whichever source it came from.
 
 export type PhotoSource = "Openverse" | "Pexels" | "Pixabay";
 
 export interface Photo {
   id: string;
-  /** Direct image file URL (download / dikhane ke liye). */
+  /** Direct image file URL (for download / display). */
   url: string;
-  /** Chhoti preview image (grid ke liye). */
+  /** Small preview image (for the grid). */
   thumbUrl: string;
-  /** Source site par photo ka page (credit / original). */
+  /** The photo's page on the source site (credit / original). */
   pageUrl: string;
   title: string;
   creator: string;
   source: PhotoSource;
-  /** Chhoti license note, Roman Urdu mein. */
+  /** Short license note, in English. */
   license: string;
   width?: number;
   height?: number;
 }
 
-/** Har page par kitni photos dikhani hain. */
+/** How many photos to show per page. */
 export const PAGE_SIZE = 24;

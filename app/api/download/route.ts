@@ -3,11 +3,11 @@ import { NextRequest, NextResponse } from "next/server";
 /**
  * GET /api/download?url=<image url>
  *
- * Image ko server se proxy kar ke download karwata hai, taake download
- * hamesha kaam kare (kuch hosts direct hotlink/download rok dete hain).
- * Agar file bohat bari ho (25 MB se zyada) ya upstream jawab na de,
- * to original image URL par redirect kar deta hai — browser use naye
- * tab mein khol dega, download wahan se ho jayega.
+ * Proxies the image through the server for download, so downloads
+ * always work (some hosts block direct hotlinking/downloading).
+ * If the file is very large (over 25 MB) or the upstream host doesn't
+ * respond, it redirects to the original image URL — the browser opens
+ * it in a new tab, and the download can happen from there.
  */
 
 const MAX_PROXY_BYTES = 25 * 1024 * 1024;
@@ -15,18 +15,18 @@ const MAX_PROXY_BYTES = 25 * 1024 * 1024;
 export async function GET(req: NextRequest) {
   const raw = req.nextUrl.searchParams.get("url");
   if (!raw) {
-    return NextResponse.json({ error: "Koi image URL nahi di gayi." }, { status: 400 });
+    return NextResponse.json({ error: "No image URL provided." }, { status: 400 });
   }
 
   let target: URL;
   try {
     target = new URL(raw);
   } catch {
-    return NextResponse.json({ error: "Galat image URL." }, { status: 400 });
+    return NextResponse.json({ error: "Invalid image URL." }, { status: 400 });
   }
   if (target.protocol !== "http:" && target.protocol !== "https:") {
     return NextResponse.json(
-      { error: "Sirf http/https image URLs allowed hain." },
+      { error: "Only http/https image URLs are allowed." },
       { status: 400 },
     );
   }
@@ -38,7 +38,7 @@ export async function GET(req: NextRequest) {
       headers: { "User-Agent": "MABA-Photos/1.0" },
     });
   } catch {
-    // Upstream tak pahuncha hi nahi — original par bhej do.
+    // Couldn't reach upstream at all — redirect to the original.
     return NextResponse.redirect(target.toString(), 302);
   }
 
@@ -48,7 +48,7 @@ export async function GET(req: NextRequest) {
 
   const length = Number(upstream.headers.get("content-length") || 0);
   if (length > MAX_PROXY_BYTES) {
-    // Bohat bari file — proxy karne ke bajaye original khol do.
+    // File too large — open the original instead of proxying.
     return NextResponse.redirect(target.toString(), 302);
   }
 
